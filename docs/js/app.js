@@ -19,6 +19,9 @@ import { initAiPanel, onAiTabShown } from './ai/panel.js';
 import { initPreview, showPreview, hidePreview } from './preview.js';
 import './ui-strings.js';
 import { cardByName, cardsByName } from './cards.js';
+import { initCardPanel, openCardPanel } from './cardPanel.js';
+import { edhrecFor as edhrecForDeck } from './ai/sources.js';
+import { edhrecMap } from './ai/brain.js';
 import { loadRolesModel, rolesOf } from './ai/roles.js';
 
 // ---------------------------------------------------------------- utilidades
@@ -533,7 +536,7 @@ function setupAiPanel() {
     applyChanges,
     replaceCards,
     setCommander,
-    openCardModal: (card) => openCardModal(card),
+    openCardModal: (card) => (findEntry(card) ? openCardModal(card) : openCardPanel(card)),
     toast,
     settings,
     saveSettings: saveSettingsNow,
@@ -632,7 +635,7 @@ function cardTile(card, { actions = true, badge = '' } = {}) {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'add') addCard(card);
     else if (act === 'cmd') setCommander(card);
-    else openCardModal(card);
+    else openCardPanel(card);
   });
   return tile;
 }
@@ -648,7 +651,7 @@ function bindSearch() {
     try {
       const identity = $('#fColors').value && $('#fColors').value !== 'm' ? ` id:${$('#fColors').value}` : '';
       const card = await sf.randomCard(`is:commander legal:commander game:paper${identity}`);
-      openCardModal(card);
+      openCardPanel(card);
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -679,7 +682,7 @@ function bindAutocomplete() {
     close();
     input.value = name;
     try {
-      openCardModal(await sf.named(name));
+      openCardPanel(await sf.named(name));
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -1129,7 +1132,7 @@ async function openCardModal(card, entry = findEntry(card)) {
   const off = entry ? officialPrint(entry, deck) : card.lang === deck.lang ? card : null;
   const shown = off || card;
   const faces = textFaces(card);
-  const translation = entry?.translation?.lang === targetLang(entry, deck) ? entry.translation : null;
+  const translation = entry && entry.translation?.lang === targetLang(entry, deck) ? entry.translation : null;
 
   body.innerHTML = `
     <div class="modal-grid">
@@ -1731,7 +1734,7 @@ async function chipAction(ev) {
       addCard(card);
       renderEdhrec();
       renderCombos();
-    } else openCardModal(card);
+    } else openCardPanel(card);
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -2166,6 +2169,18 @@ function init() {
     container: $('#hoverPreview'),
     resolve: (el) => (el.dataset.previewId ? previewCards.get(el.dataset.previewId) : cardByName(el.dataset.name || el.dataset.card)),
     image: (c) => imageUrl(c, 'normal'),
+  });
+  initCardPanel($('#cardPanel'), {
+    addCard,
+    setCommander,
+    findEntry,
+    openEntry: (entry) => entry && openEntryModal(entry),
+    deckLang: () => state.deck.lang,
+    edhrecFor: async (name) => {
+      if (!state.deck.commanders.length) return null;
+      return edhrecMap(await edhrecForDeck(state.deck)).get(name.split(' // ')[0].toLowerCase()) || null;
+    },
+    toast,
   });
   initFonts().catch(() => {});
   selectDeck(store.loadCurrentId());

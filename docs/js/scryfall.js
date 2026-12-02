@@ -60,6 +60,28 @@ export async function named(name, { fuzzy = false, set } = {}) {
   return slimCard(data);
 }
 
+/** Carta completa de Scryfall (sin reducir): legalidades, todos los precios, enlaces… */
+export async function rawCard(id) {
+  return get(`/cards/${q(id)}`);
+}
+
+/** Todas las impresiones sin reducir (lang: 'en', 'any'…), hasta 5 páginas. */
+export async function rawPrints(oracleId, lang = 'any') {
+  const out = [];
+  let url = `/cards/search?q=${q(`oracleid:${oracleId} ${lang === 'any' ? 'lang:any' : `lang:${lang}`}`)}&unique=prints&order=released&dir=desc&include_extras=true`;
+  for (let i = 0; url && i < 5; i++) {
+    try {
+      const data = await get(url);
+      out.push(...data.data);
+      url = data.has_more ? data.next_page : null;
+    } catch (err) {
+      if (err.status === 404) break;
+      throw err;
+    }
+  }
+  return out;
+}
+
 export async function byId(id) {
   return slimCard(await get(`/cards/${q(id)}`));
 }
