@@ -829,3 +829,9 @@ h3 { font-size: 14px; letter-spacing: .01em; }
 .cp-skel-line { width: 90%; height: 14px; border-radius: 6px; }
 .cp-skel-line.short { width: 55%; }
 @media (min-width: 981px) { body.panel-open .layout { padding-left: calc(min(480px, 100vw) + 20px); transition: padding .28s; } }
+
+/* Acerca de (texto para buscadores y visitantes) */
+.about { max-width: 900px; margin: 10px auto 0; padding: 18px 22px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.about h2 { font-size: 16px; color: var(--text); margin: 0 0 6px; }
+.about h3 { font-size: 13px; color: var(--text); margin: 12px 0 2px; }
+.about p { margin: 0 0 4px; }

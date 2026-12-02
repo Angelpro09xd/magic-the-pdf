@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://angelpro09xd.github.io/magic-the-pdf/sitemap.xml

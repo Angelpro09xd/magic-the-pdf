@@ -1,0 +1,28 @@
+{
+  "name": "Magic the PDF",
+  "short_name": "Magic PDF",
+  "description": "Crea mazos de Commander de Magic: The Gathering, elige el idioma de las cartas, tradúcelas al español con su plantilla oficial y exporta proxies en PDF listos para imprimir. Gratis, sin registro.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f3f9",
+  "theme_color": "#5b21b6",
+  "icons": [
+    {
+      "src": "img/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "img/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "img/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
