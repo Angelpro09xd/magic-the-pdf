@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Magic the PDF">
+  <defs>
+    <linearGradient id="mtpCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8b5cf6"/>
+      <stop offset="1" stop-color="#3b1a87"/>
+    </linearGradient>
+    <linearGradient id="mtpGold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fef3c7"/>
+      <stop offset=".55" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="mtpBack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f59e0b"/>
+      <stop offset="1" stop-color="#b45309"/>
+    </linearGradient>
+  </defs>
+  <rect x="9" y="11" width="32" height="44" rx="4.5" transform="rotate(-14 25 33)" fill="url(#mtpBack)" opacity=".9"/>
+  <path d="M21 5h20.5L52 15.5V55a4 4 0 0 1-4 4H21a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4z" fill="url(#mtpCard)"/>
+  <path d="M41.5 5v8.5a2 2 0 0 0 2 2H52z" fill="#ddd6fe"/>
+  <rect x="21.5" y="18" width="26" height="18" rx="2.5" fill="#1e1048" opacity=".45"/>
+  <path d="M34.5 19.5l2.4 5 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4-3.9-3.8 5.4-.8z" fill="url(#mtpGold)"/>
+  <rect x="21.5" y="40" width="26" height="3" rx="1.5" fill="#ede9fe"/>
+  <rect x="21.5" y="46" width="19" height="3" rx="1.5" fill="#ede9fe" opacity=".7"/>
+  <rect x="21.5" y="52" width="9" height="3" rx="1.5" fill="url(#mtpGold)"/>
+</svg>

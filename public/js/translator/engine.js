@@ -3,11 +3,11 @@
  * No depende de nada de Node: solo fetch.
  */
 import { getLanguage } from '../languages.js';
-import { mask, unmask } from './memory.js';
+import { mask, unmask, fillSelf, selfRefOf } from './memory.js';
 
 export { protectSymbols, restoreSymbols } from './symbols.js';
 
-const ENGINE_VERSION = 'v2';
+const ENGINE_VERSION = 'v3';
 const CLAUDE_BATCH = 12;
 
 /** Hash FNV-1a de 32 bits (suficiente para claves de caché). */
@@ -91,8 +91,9 @@ export function createTranslator({ cache, memories, machine, claude = null, clau
     };
     let usedMemory = false;
 
-    // Nombre: el oficial de MTG.io si existe
-    const official = await officialName(card, language);
+    // Nombre: el de la ficha según los subtipos oficiales, o el oficial de MTG.io si existe
+    const isToken = /\bToken\b/.test(card.type_line || '');
+    const official = (isToken && mem?.tokenName(card.name)) || (await officialName(card, language));
     const nameIdx = official ? -1 : ask(card.name);
     const textStart = fragments.length;
 
@@ -119,13 +120,15 @@ export function createTranslator({ cache, memories, machine, claude = null, clau
     const flavorIdx = card.flavor_text ? ask(card.flavor_text) : -1;
     const translated = fragments.length ? await machine(fragments, language) : [];
     const fill = (tpl) => tpl.replace(/⟪(\d+)⟫/g, (m, i) => translated[Number(i)] ?? m);
-    const name = official || translated[nameIdx] || card.name;
+    const rawName = official || translated[nameIdx] || card.name;
+    const name = ['ja', 'ko', 'zhs', 'zht', 'ru', 'uk'].includes(language.code) ? rawName : rawName.charAt(0).toUpperCase() + rawName.slice(1);
     // Los legendarios se nombran a sí mismos por su nombre corto ("Valgavoth", no "Valgavoth, Harrower of Souls").
     const selfName =
       card.name.includes(',') && !(card.oracle_text || '').includes(card.name) ? name.split(/[,，、]/)[0] : name;
+    const enLines = (card.oracle_text || '').split('\n');
     const oracle = lineTpls
-      .map((l) => {
-        const out = fill(l).replace(/~/g, selfName);
+      .map((l, i) => {
+        const out = fillSelf(fill(l), language.code, selfRefOf(enLines[i] || ''), selfName);
         return out.charAt(0).toUpperCase() + out.slice(1);
       })
       .join('\n');

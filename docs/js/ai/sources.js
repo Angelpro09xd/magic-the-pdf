@@ -6,22 +6,11 @@ import * as sf from '../scryfall.js';
 import * as backend from '../backend.js';
 import { deckIdentity, edhrecSlug } from '../deck.js';
 import { BASIC_BY_COLOR } from './brain.js';
+import { cardsByName, rememberCards } from '../cards.js';
 
-const byName = new Map();
+export { cardsByName };
 const key = (n) => String(n || '').split(' // ')[0].toLowerCase();
 
-/** Cartas completas (de Scryfall) a partir de sus nombres, con caché. */
-export async function cardsByName(names) {
-  const missing = [...new Set(names.filter((n) => !byName.has(key(n))))];
-  if (missing.length) {
-    const { found } = await sf.collection(missing.map((name) => ({ name: name.split(' // ')[0] })));
-    for (const c of found) {
-      byName.set(key(c.name), c);
-      byName.set(c.name.toLowerCase(), c);
-    }
-  }
-  return names.map((n) => byName.get(key(n))).filter(Boolean);
-}
 
 const edhrecCache = new Map();
 /** Datos de EDHREC del comandante (o pareja). null si no hay. */
@@ -75,8 +64,8 @@ export async function candidatesFor(deck, opts = {}) {
   for (const q of queries) {
     try {
       const { cards } = await sf.search(q, { order: 'edhrec' });
+      rememberCards(cards);
       for (const card of cards) {
-        byName.set(key(card.name), card);
         out.push({ card, inclusion: null, synergy: 0, source: 'scryfall' });
       }
     } catch {

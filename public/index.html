@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Magic the PDF</title>
   <meta name="description" content="Construye mazos de Commander de Magic: The Gathering, elige el idioma de las cartas, tradúcelas con IA y exporta proxies en PDF.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🃏</text></svg>">
+  <link rel="icon" href="img/logo.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#5b21b6">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans+SC:wght@500;700&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=Vollkorn:wght@600;700&family=Gentium+Book+Plus:wght@700&family=Eczar:wght@600;700&family=Libre+Caslon+Text:ital,wght@0,400;1,400&family=Spectral:ital,wght@0,400;1,400&family=EB+Garamond:ital,wght@0,400;1,400&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -14,11 +15,20 @@
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-icon" aria-hidden="true">🃏</span>
-      <span class="brand-name">Magic the PDF</span>
+  <div id="splash" class="splash" role="status" aria-live="polite">
+    <div class="splash-inner">
+      <div class="splash-fan" aria-hidden="true"><i></i><i></i><i></i><img src="img/logo.svg" alt=""></div>
+      <h1 class="splash-title">Magic the PDF</h1>
+      <div class="splash-bar"><span></span></div>
+      <p class="splash-msg">Preparando el taller…</p>
+      <p class="splash-tip"></p>
     </div>
+  </div>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="Magic the PDF">
+      <img class="brand-logo" src="img/logo.svg" alt="" width="36" height="36">
+      <span class="brand-text"><span class="brand-name">Magic <em>the</em> PDF</span><small class="brand-tag" data-i18n="appTagline">Mazos de Commander, traducidos e imprimibles</small></span>
+    </a>
     <div class="deck-controls">
       <select id="deckSelect" aria-label="Mazo"></select>
       <button id="newDeck" class="btn" data-i18n-title="newDeck">＋</button>
@@ -55,8 +65,10 @@
       <div class="tab-panel active" data-panel="search">
         <form id="searchForm" class="search-form" autocomplete="off">
           <div class="search-row">
-            <input id="searchInput" type="search" list="autocompleteList" data-i18n-placeholder="searchPlaceholder">
-            <datalist id="autocompleteList"></datalist>
+            <div class="ac-wrap">
+              <input id="searchInput" type="search" data-i18n-placeholder="searchPlaceholder" role="combobox" aria-autocomplete="list" aria-controls="acList" aria-expanded="false">
+              <div id="acList" class="ac-list" role="listbox" hidden></div>
+            </div>
             <button class="btn primary" type="submit" data-i18n="search">Buscar</button>
           </div>
           <div class="filters">
@@ -333,7 +345,7 @@
     <div id="artModalBody"></div>
   </dialog>
 
-  <div id="hoverPreview" class="hover-preview hidden"></div>
+  <div id="hoverPreview" class="hover-preview" aria-hidden="true"></div>
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
   <footer class="footer">

@@ -8,7 +8,8 @@
 import { createTranslator } from './translator/engine.js';
 import { createMachineTranslator } from './translator/machine.js';
 import { createMemoryStore, fetchScryfallPage } from './translator/store.js';
-import { EDHREC_URL, SPELLBOOK_URL, simplifyCombos, simplifyEdhrec, spellbookBody } from './sources.js';
+import { EDHREC_URL, SPELLBOOK_URL, EDHREC_COMBOS_URL, simplifyCombos, simplifyEdhrec, spellbookBody, simplifyEdhrecCombos, matchCombos, colorComboSlug } from './sources.js';
+import { edhrecSlug } from './deck.js';
 import { idbGet, idbSet } from './idb.js';
 
 let modePromise = null;
@@ -128,20 +129,41 @@ export async function edhrec(slug) {
   return simplifyEdhrec(await res.json());
 }
 
-export async function combos(commanders, main) {
-  if ((await detectMode()) === 'server') return api('api/combos', { method: 'POST', body: { commanders, main } });
-  try {
-    const res = await fetch(SPELLBOOK_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(spellbookBody(commanders, main)),
-    });
-    if (!res.ok) throw new Error(String(res.status));
-    return simplifyCombos(await res.json());
-  } catch {
-    // Commander Spellbook no permite peticiones desde otras webs (CORS).
-    throw new BackendError('combos-unavailable', 'needs-server');
+/**
+ * Combos del mazo. Con servidor: Commander Spellbook completo. En GitHub Pages, Spellbook no
+ * permite peticiones de otras webs, así que se usan los combos que publica EDHREC (sacados de
+ * Spellbook) para el comandante y para su identidad de color.
+ */
+export async function combos(commanders, main, identity = []) {
+  if ((await detectMode()) === 'server') {
+    try {
+      return await api('api/combos', { method: 'POST', body: { commanders, main } });
+    } catch {
+      /* Spellbook caído: se prueba con EDHREC */
+    }
+  } else {
+    try {
+      const res = await fetch(SPELLBOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(spellbookBody(commanders, main)),
+      });
+      if (res.ok) return simplifyCombos(await res.json());
+    } catch {
+      /* CORS: se sigue con EDHREC */
+    }
   }
+  const slugs = [commanders.length ? edhrecSlug(commanders) : null, colorComboSlug(identity)].filter(Boolean);
+  const pages = await Promise.all(
+    slugs.map((s) =>
+      fetch(EDHREC_COMBOS_URL(s))
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ),
+  );
+  const list = pages.flatMap((p) => simplifyEdhrecCombos(p));
+  if (!list.length) throw new BackendError('combos-unavailable', 'needs-server');
+  return matchCombos(list, [...commanders, ...main]);
 }
 
 export async function importUrl(url) {

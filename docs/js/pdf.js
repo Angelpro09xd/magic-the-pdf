@@ -293,6 +293,6 @@ export function entriesToPrint(deck, settings, tokenEntries = []) {
     if (e.skipPrint) continue;
     out.push({ entry: e, qty: e.qty });
   }
-  if (s.includeTokens) for (const t of tokenEntries) out.push({ entry: t, qty: 1, token: true });
+  if (s.includeTokens) for (const t of tokenEntries) if (t.qty > 0) out.push({ entry: t, qty: t.qty ?? 1, token: true });
   return out;
 }

@@ -17,6 +17,7 @@ let root = null;
 const rejected = new Map(); // id del mazo → Set(nombres rechazados)
 let lastAnalysis = null;
 let busy = false;
+let edMap = new Map(); // datos de EDHREC del comandante actual (nombre → inclusión, sinergia)
 
 const $ = (sel) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -138,6 +139,7 @@ async function withBusy(label, fn) {
 async function context(deck, { candidates = false, roles = [] } = {}) {
   await loadRolesModel();
   const o = opts();
+  edMap = edhrecMap(await edhrecFor(deck));
   if (!candidates) return { edhrec: await edhrecFor(deck), candidates: [], basics: {} };
   const [{ candidates: list, edhrec }, basics] = await Promise.all([candidatesFor(deck, { roles, budget: o.budget, bracket: o.bracket, lands: true }), basicsFor(deck.commanders.flatMap((e) => e.card.color_identity))]);
   const skip = rejectedSet();
@@ -200,6 +202,23 @@ function reasonText(p) {
   return t(`reason_${p.reason.code}`, params);
 }
 
+/** Por qué esta carta concreta: su función, sus datos en EDHREC y su precio. */
+function whyCard(card, side) {
+  const bits = [];
+  const roles = rolesOf(card).filter((r) => !['massLand', 'landRemoval'].includes(r)).slice(0, 3);
+  if (roles.length) bits.push(roles.map(roleName).join(', '));
+  else if (/\bLand\b/.test(card.type_line || '')) bits.push(roleName('lands'));
+  const ed = edMap.get(String(card.name).split(' // ')[0].toLowerCase());
+  if (ed) {
+    bits.push(t('whyPct', { pct: Math.round((ed.inclusion || 0) * 100) }));
+    if (Math.abs(ed.synergy || 0) >= 0.05) bits.push(t('whySyn', { syn: `${ed.synergy > 0 ? '+' : ''}${Math.round(ed.synergy * 100)}` }));
+  } else if (side === 'out' && edMap.size) bits.push(t('whyNotEdhrec'));
+  if (card.cmc != null && !/\bLand\b/.test(card.type_line || '')) bits.push(t('whyCmc', { cmc: card.cmc }));
+  const price = card.prices?.eur || card.prices?.usd;
+  if (price) bits.push(card.prices?.eur ? `${price} €` : `${price} $`);
+  return bits.join(' · ');
+}
+
 function proposalHtml(p) {
   const side = (card, cls, qty) =>
     card
@@ -220,7 +239,10 @@ function proposalHtml(p) {
   }
   return `<div class="ai-prop ${p.kind}" data-pid="${p.id}">
     <div class="ai-prop-cards">${side(p.cut, 'out', 1)}${p.cut && p.add ? '<span class="arrow">→</span>' : ''}${side(p.add, 'in', p.qty || 1)}</div>
-    <div class="ai-prop-body"><span class="ai-kind">${p.kind === 'add' ? '＋' : p.kind === 'cut' ? '－' : '⇄'}</span> ${esc(reasonText(p))}</div>
+    <div class="ai-prop-body"><span class="ai-kind">${p.kind === 'add' ? '＋' : p.kind === 'cut' ? '－' : '⇄'}</span> ${esc(reasonText(p))}
+      ${p.add ? `<p class="ai-why in">＋ <b>${esc(p.add.name)}</b>: ${esc(whyCard(p.add, 'in'))}</p>` : ''}
+      ${p.cut ? `<p class="ai-why out">－ <b>${esc(p.cut.name)}</b>: ${esc(whyCard(p.cut, 'out'))}</p>` : ''}
+    </div>
     <div class="ai-prop-actions">
       <button type="button" class="btn primary small" data-act="accept">${esc(t('aiAccept'))}</button>
       <button type="button" class="btn small" data-act="reject" title="${esc(t('aiRejected'))}">${esc(t('aiReject'))}</button>

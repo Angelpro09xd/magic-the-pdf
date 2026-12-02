@@ -2,7 +2,7 @@
  * Construcción y almacenamiento de las memorias de traducción (una por idioma).
  * Común al servidor (guarda en disco) y al navegador (ficheros precalculados + IndexedDB).
  */
-import { TranslationMemory } from './memory.js';
+import { TranslationMemory, MEMORY_VERSION } from './memory.js';
 import { isPrinted } from '../languages.js';
 
 export const MEMORY_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
@@ -13,6 +13,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * Consultas a Scryfall: las cartas más recientes dan la redacción actual; las de antes
  * de 2024 traen además la línea de tipo impresa (que Scryfall no tiene en las nuevas).
  */
+/** Páginas de Scryfall por idioma: más para el español (el idioma principal de la app). */
+export const memoryPages = (lang, base = 24) => (lang === 'es' ? Math.max(base, 60) : base);
+
 export function memoryQueries(lang, pages = 24) {
   return [
     { q: `lang:${lang} game:paper`, pages },
@@ -77,14 +80,15 @@ export function createMemoryStore({ load = async () => null, save = async () => 
   async function obtain(lang) {
     try {
       const stored = await load(lang);
-      if (stored?.memory && (!stored.builtAt || Date.now() - stored.builtAt <= maxAge)) {
+      const fresh = !stored?.builtAt || Date.now() - stored.builtAt <= maxAge;
+      if (stored?.memory && fresh && (stored.memory.version || 0) >= MEMORY_VERSION) {
         return TranslationMemory.fromJSON(stored.memory);
       }
     } catch {
       // Si falla la lectura, se reconstruye.
     }
     const { memory, complete } = await buildMemory(lang, {
-      pages,
+      pages: memoryPages(lang, pages),
       fetchPage,
       onProgress: (page, total) => status.set(lang, { building: true, page, pages: total }),
     });

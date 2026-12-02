@@ -102,3 +102,21 @@ test('asistente: entiende peticiones', () => {
   assert.equal(parseIntent('add more removal').role, 'interaction');
   assert.equal(parseIntent('cuéntame un chiste').type, 'chat');
 });
+
+test('combos de EDHREC: identidad de color y cartas del mazo', async () => {
+  const { colorComboSlug, simplifyEdhrecCombos, matchCombos } = await import('../public/js/sources.js');
+  assert.equal(colorComboSlug(['B', 'G']), 'golgari');
+  assert.equal(colorComboSlug(['G', 'B', 'U']), 'sultai');
+  assert.equal(colorComboSlug([]), 'colorless');
+  const page = { container: { json_dict: { cardlists: [
+    { href: '/combos/golgari/1-2', combo: { comboId: '1-2', results: ['Infinite mana'], count: 10 }, cardviews: [{ name: 'Mikaeus, the Unhallowed' }, { name: 'Viscera Seer' }] },
+    { href: '/combos/golgari/3-4', combo: { comboId: '3-4', results: ['Win'], count: 99 }, cardviews: [{ name: 'Sol Ring' }, { name: 'Ashnod\'s Altar' }, { name: 'Nim Deathmantle' }] },
+    { href: '/combos/golgari/5-6', combo: { comboId: '5-6', results: ['x'], count: 1 }, cardviews: [{ name: 'A' }, { name: 'B' }, { name: 'C' }] },
+  ] } } };
+  const list = simplifyEdhrecCombos(page);
+  assert.equal(list.length, 3);
+  const m = matchCombos([...list, ...list], ['Mikaeus, the Unhallowed', 'Viscera Seer', 'Sol Ring', "Ashnod's Altar"]);
+  assert.equal(m.included.length, 1);
+  assert.equal(m.almostIncluded.length, 1);
+  assert.deepEqual(m.almostIncluded[0].missing, ['Nim Deathmantle']);
+});

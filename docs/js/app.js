@@ -16,6 +16,10 @@ import { t, setUiLang, applyStaticTranslations } from './i18n.js';
 import { langStatus, officialPrint, displayName, prepareEntries, renderEntry, targetLang, faceKey } from './resolve.js';
 import { buildPdf, entriesToPrint, DEFAULT_PDF_SETTINGS, PAPERS } from './pdf.js';
 import { initAiPanel, onAiTabShown } from './ai/panel.js';
+import { initPreview, showPreview, hidePreview } from './preview.js';
+import './ui-strings.js';
+import { cardByName, cardsByName } from './cards.js';
+import { loadRolesModel, rolesOf } from './ai/roles.js';
 
 // ---------------------------------------------------------------- utilidades
 
@@ -119,7 +123,6 @@ const state = {
   search: { query: '', page: 1, hasMore: false },
   edhrec: null,
   combos: null,
-  tokenEntries: [],
   hand: { library: [], hand: [], mulligans: 0 },
   pdfAbort: null,
 };
@@ -133,6 +136,7 @@ const snapshot = () =>
     notes: state.deck.notes,
     commanders: state.deck.commanders,
     cards: state.deck.cards,
+    tokens: state.deck.tokens || [],
   });
 
 function recordHistory() {
@@ -200,13 +204,54 @@ function selectDeck(id) {
   updateHistoryButtons();
   state.edhrec = null;
   state.combos = null;
-  state.tokenEntries = [];
   state.hand = { library: [], hand: [], mulligans: 0 };
   renderAll();
 }
 
 function allEntries(deck = state.deck) {
   return [...deck.commanders, ...deck.cards];
+}
+
+/** Cartas del mazo más sus fichas (para traducir, revisar e imprimir). */
+function entriesWithTokens(deck = state.deck) {
+  return [...allEntries(deck), ...(deck.tokens || [])];
+}
+
+/**
+ * Las fichas que generan las cartas del mazo se guardan en el propio mazo (deck.tokens) para
+ * poder verlas, traducirlas, editarlas, cambiarles el arte y elegir cuántas imprimir.
+ */
+let tokenSync = null;
+function syncTokens() {
+  const deck = state.deck;
+  deck.tokens ??= [];
+  const wanted = new Map();
+  for (const e of allEntries(deck)) for (const tk of e.card.tokens || []) if (!wanted.has(tk.name)) wanted.set(tk.name, tk.id);
+  const before = deck.tokens.length;
+  // Fuera las fichas automáticas que ya no genera ninguna carta (las editadas se conservan).
+  deck.tokens = deck.tokens.filter((e) => !e.auto || e.custom || wanted.has(e.card.name));
+  const have = new Set(deck.tokens.map((e) => e.card.name));
+  const missing = [...wanted].filter(([name]) => !have.has(name)).map(([, id]) => id);
+  if (!missing.length) {
+    if (deck.tokens.length !== before) persistDecks();
+    return Promise.resolve(deck.tokens);
+  }
+  tokenSync ??= sf
+    .collection(missing.map((id) => ({ id })))
+    .then(({ found }) => {
+      for (const c of found) {
+        if (deck.tokens.some((e) => e.card.name === c.name)) continue;
+        deck.tokens.push({ ...store.newEntry(c, 1), auto: true });
+      }
+      persistDecks();
+      if (state.deck === deck) renderTokens();
+      return deck.tokens;
+    })
+    .catch(() => deck.tokens)
+    .finally(() => {
+      tokenSync = null;
+    });
+  return tokenSync;
 }
 
 // ---------------------------------------------------------------- cabecera / mazos
@@ -357,6 +402,7 @@ function showTab(name) {
 }
 
 function onTabShown(tab) {
+  if (tab === 'edhrec' && !state.edhrec && state.deck.commanders.length) loadEdhrec();
   if (tab === 'stats') renderStats();
   if (tab === 'lang') renderLangTab();
   if (tab === 'pdf') renderPdfSummary();
@@ -418,12 +464,20 @@ function removeEntry(entry) {
   const d = state.deck;
   d.commanders = d.commanders.filter((e) => e !== entry);
   d.cards = d.cards.filter((e) => e !== entry);
+  d.tokens = (d.tokens || []).filter((e) => e !== entry);
   saveDeck();
   renderDeckPanels();
 }
 
 function changeQty(entry, delta) {
   const next = entry.qty + delta;
+  if ((state.deck.tokens || []).includes(entry)) {
+    // Fichas: de 0 (no se imprime) a 30 copias.
+    entry.qty = Math.max(0, Math.min(30, next));
+    saveDeck();
+    renderDeckPanels();
+    return;
+  }
   if (next <= 0) return removeEntry(entry);
   if (next > maxCopiesAllowed(entry.card)) {
     toast(t('singletonBlocked', { name: entry.card.name }), 'error');
@@ -526,18 +580,32 @@ async function runSearch(page = 1) {
   state.search.page = page;
   const info = $('#searchInfo');
   info.innerHTML = `<span class="spinner"></span> ${esc(t('searching'))}`;
+  // Mientras llega la respuesta: cartas "fantasma" con brillo.
+  const skeletons = Array.from({ length: page === 1 ? 12 : 6 }, () => {
+    const d = document.createElement('div');
+    d.className = 'card-tile skeleton shimmer';
+    return d;
+  });
+  if (page === 1) $('#searchResults').replaceChildren(...skeletons);
+  else $('#searchResults').append(...skeletons);
   try {
     const unique = query.includes('lang:') ? 'prints' : 'cards';
     const res = await sf.search(query, { order: $('#fOrder').value, unique, page });
     // Con unique=prints en otro idioma nos quedamos con una impresión por carta.
     const seen = new Set(page === 1 ? [] : $$('#searchResults [data-oracle]').map((n) => n.dataset.oracle));
     const cards = res.cards.filter((c) => !seen.has(c.oracle_id) && seen.add(c.oracle_id));
-    if (page === 1) $('#searchResults').innerHTML = '';
-    $('#searchResults').append(...cards.map((c) => cardTile(c)));
+    skeletons.forEach((n) => n.remove());
+    $('#searchResults').append(...cards.map((c, i) => {
+      const tile = cardTile(c);
+      tile.style.animationDelay = `${Math.min(i, 20) * 25}ms`;
+      tile.classList.add('appear');
+      return tile;
+    }));
     state.search.hasMore = res.hasMore;
     $('#searchMore').classList.toggle('hidden', !res.hasMore);
     info.textContent = res.total ? t('results', { n: res.total, q: query }) : t('noResults', { q: query });
   } catch (err) {
+    skeletons.forEach((n) => n.remove());
     info.textContent = `${t('searchError')}: ${err.message}`;
   }
 }
@@ -546,6 +614,8 @@ function cardTile(card, { actions = true, badge = '' } = {}) {
   const tile = document.createElement('div');
   tile.className = 'card-tile';
   tile.dataset.oracle = card.oracle_id;
+  tile.dataset.previewId = card.id;
+  previewCards.set(card.id, card);
   const img = imageUrl(card);
   tile.innerHTML = `${img ? `<img src="${esc(img)}" alt="${esc(card.printed_name || card.name)}" loading="lazy">` : `<div class="tile-text">${esc(card.name)}</div>`}
     ${badge ? `<span class="tile-badge">${esc(badge)}</span>` : ''}
@@ -573,20 +643,7 @@ function bindSearch() {
     runSearch(1);
   });
   $('#searchMore').addEventListener('click', () => runSearch(state.search.page + 1));
-  let acTimer;
-  $('#searchInput').addEventListener('input', (e) => {
-    clearTimeout(acTimer);
-    const v = e.target.value;
-    if (/[:<>=]/.test(v)) return; // sintaxis avanzada: sin autocompletado
-    acTimer = setTimeout(async () => {
-      try {
-        const names = await sf.autocomplete(v);
-        $('#autocompleteList').innerHTML = names.map((n) => `<option value="${esc(n)}">`).join('');
-      } catch {
-        // sin autocompletado
-      }
-    }, 250);
-  });
+  bindAutocomplete();
   $('#randomCommander').addEventListener('click', async () => {
     try {
       const identity = $('#fColors').value && $('#fColors').value !== 'm' ? ` id:${$('#fColors').value}` : '';
@@ -596,6 +653,91 @@ function bindSearch() {
       toast(err.message, 'error');
     }
   });
+}
+
+/** Autocompletado con miniaturas: escribir muestra cartas; pasar el cursor, la vista previa. */
+function bindAutocomplete() {
+  const input = $('#searchInput');
+  const list = $('#acList');
+  let timer;
+  let seq = 0;
+  let active = -1;
+  const close = () => {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    active = -1;
+  };
+  const items = () => $$('.ac-item', list);
+  const highlight = (i) => {
+    const all = items();
+    if (!all.length) return;
+    active = (i + all.length) % all.length;
+    all.forEach((el, k) => el.classList.toggle('active', k === active));
+    all[active].scrollIntoView({ block: 'nearest' });
+  };
+  const choose = async (name) => {
+    close();
+    input.value = name;
+    try {
+      openCardModal(await sf.named(name));
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    const v = input.value.trim();
+    if (v.length < 2 || /[:<>=]/.test(v)) return close(); // sintaxis avanzada: sin autocompletado
+    timer = setTimeout(async () => {
+      const my = ++seq;
+      list.hidden = false;
+      list.innerHTML = '<div class="ac-loading"><span class="spinner"></span></div>';
+      let names = [];
+      try {
+        names = (await sf.autocomplete(v)).slice(0, 10);
+      } catch {
+        /* sin autocompletado */
+      }
+      if (my !== seq) return;
+      if (!names.length) return close();
+      input.setAttribute('aria-expanded', 'true');
+      list.innerHTML = names
+        .map((n, i) => `<div class="ac-item" role="option" data-i="${i}" data-name="${esc(n)}"><span class="ac-thumb shimmer"></span><span class="ac-text"><b>${esc(n)}</b><small></small></span></div>`)
+        .join('');
+      const cards = await cardsByName(names);
+      if (my !== seq) return;
+      const key = (n) => n.split(' // ')[0].toLowerCase();
+      names.forEach((n, i) => {
+        const c = cards.find((x) => key(x.name) === key(n));
+        const el = list.querySelector(`.ac-item[data-i="${i}"]`);
+        if (!c || !el) return;
+        const art = c.image?.art_crop || c.faces?.[0]?.image?.art_crop;
+        el.querySelector('.ac-thumb').outerHTML = art ? `<img class="ac-thumb" src="${esc(art)}" alt="" loading="lazy">` : '<span class="ac-thumb"></span>';
+        el.querySelector('small').innerHTML = `${esc(c.type_line)} ${manaHtml(c.mana_cost)}`;
+      });
+    }, 180);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (list.hidden) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      highlight(active + 1);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      highlight(active - 1);
+    } else if (e.key === 'Enter' && active >= 0) {
+      e.preventDefault();
+      choose(items()[active].dataset.name);
+    } else if (e.key === 'Escape') close();
+  });
+  list.addEventListener('mousedown', (e) => {
+    const item = e.target.closest('.ac-item');
+    if (!item) return;
+    e.preventDefault();
+    choose(item.dataset.name);
+  });
+  input.addEventListener('blur', () => setTimeout(close, 150));
+  $('#searchForm').addEventListener('submit', close);
 }
 
 // ---------------------------------------------------------------- panel del mazo
@@ -911,40 +1053,29 @@ async function applyBulkArt() {
 }
 
 function renderTokens() {
-  const tokens = new Map();
-  for (const e of allEntries()) for (const tk of e.card.tokens || []) tokens.set(tk.name, tk);
   const node = $('#tokensList');
-  if (!tokens.size) {
+  const tokens = state.deck.tokens || [];
+  syncTokens();
+  if (!tokens.length) {
     node.innerHTML = '';
     return;
   }
-  node.innerHTML = `<div class="tokens"><strong>${esc(t('tokensMade'))}:</strong> <span class="chips">${[...tokens.values()]
-    .map((tk) => `<span class="chip" data-id="${tk.id}"><span class="nm">${esc(tk.name)}</span></span>`)
-    .join('')}</span></div>`;
-  $$('.chip', node).forEach((chip) =>
-    chip.addEventListener('click', async () => openCardModal(await sf.byId(chip.dataset.id))),
-  );
+  node.innerHTML = `<div class="group tokens-group"><h4><span>${esc(t('tokensGroup'))}</span><span>${tokens.reduce((n, e) => n + e.qty, 0)}</span></h4>
+    <p class="small muted">${esc(t('tokensHelp'))}</p></div>`;
+  const group = node.firstElementChild;
+  for (const e of tokens) {
+    const row = deckRow(e);
+    row.classList.add('token-row');
+    if (!e.qty) row.classList.add('off');
+    group.append(row);
+  }
 }
 
-// Vista previa al pasar el ratón
-function showHover(card, ev) {
-  const url = imageUrl(card, 'normal');
-  if (!url || matchMedia('(hover: none)').matches) return;
-  const node = $('#hoverPreview');
-  node.innerHTML = `<img src="${esc(url)}" alt="">`;
-  node.classList.remove('hidden');
-  moveHover(ev);
-}
-function moveHover(ev) {
-  const node = $('#hoverPreview');
-  const x = ev.clientX + 20 + 250 > innerWidth ? ev.clientX - 270 : ev.clientX + 20;
-  const y = Math.min(ev.clientY - 40, innerHeight - 360);
-  node.style.left = `${x}px`;
-  node.style.top = `${Math.max(8, y)}px`;
-}
-function hideHover() {
-  $('#hoverPreview').classList.add('hidden');
-}
+// Vista previa al pasar el cursor (ver preview.js). Las cartas ya cargadas se guardan aquí por id.
+const previewCards = new Map();
+const showHover = (card, ev) => showPreview(card, ev);
+const moveHover = () => {};
+const hideHover = () => hidePreview();
 
 function renderDeckPanels() {
   renderDeckSelect();
@@ -1145,7 +1276,8 @@ async function translateApi(lang, faces) {
 
 async function runPrepare({ translate = true, retranslateMachine = false } = {}) {
   const deck = state.deck;
-  const entries = allEntries();
+  await syncTokens();
+  const entries = entriesWithTokens();
   if (!entries.length) return toast(t('emptyDeck'));
   if (retranslateMachine) {
     for (const e of entries) {
@@ -1177,7 +1309,7 @@ async function runPrepare({ translate = true, retranslateMachine = false } = {})
 
 function renderLangTab() {
   const deck = state.deck;
-  const entries = allEntries();
+  const entries = entriesWithTokens();
   const counts = {};
   for (const e of entries) {
     const s = langStatus(e, deck);
@@ -1339,7 +1471,7 @@ function openTranslationReview() {
   if (!allEntries().length) return toast(t('emptyDeck'));
   openReview({
     deck: state.deck,
-    entries: () => allEntries(),
+    entries: () => entriesWithTokens(),
     translateFn: translateApi,
     renderSettings: () => settings.pdf,
     save: saveDeck,
@@ -1501,7 +1633,7 @@ async function loadEdhrec() {
   const cmds = state.deck.commanders.map((e) => e.card.name);
   if (!cmds.length) return toast(t('needCommander'), 'error');
   const out = $('#edhrecOut');
-  out.innerHTML = '<span class="spinner"></span>';
+  out.innerHTML = loaderHtml(t('loadingSuggestions'));
   try {
     state.edhrec = await backend.edhrec(edhrecSlug(cmds));
   } catch (err) {
@@ -1512,7 +1644,52 @@ async function loadEdhrec() {
   renderEdhrec();
 }
 
-function renderEdhrec() {
+/** Rellena las imágenes <img data-img-name> de un bloque con las cartas de Scryfall (con caché). */
+async function fillImages(root, size = 'normal') {
+  const imgs = $$('img[data-img-name]', root);
+  if (!imgs.length) return new Map();
+  const cards = await cardsByName([...new Set(imgs.map((i) => i.dataset.imgName))]);
+  const key = (n) => n.split(' // ')[0].toLowerCase();
+  const map = new Map(cards.map((c) => [key(c.name), c]));
+  for (const img of imgs) {
+    const c = map.get(key(img.dataset.imgName));
+    const url = c && imageUrl(c, img.dataset.size || size);
+    if (!url) continue;
+    img.addEventListener('load', () => img.classList.remove('shimmer'), { once: true });
+    img.src = url;
+  }
+  return map;
+}
+
+/** Por qué se sugiere una carta, a partir de los datos de EDHREC. */
+function suggestionWhy(c) {
+  const pct = c.inclusion != null ? Math.round(c.inclusion * 100) : null;
+  const syn = c.synergy != null ? Math.round(c.synergy * 100) : null;
+  if (syn != null && syn >= 30) return t('whySynergyHigh', { syn });
+  if (syn != null && syn >= 10) return t('whySynergy', { syn, pct: pct ?? '?' });
+  if (pct != null && pct >= 45) return t('whyStaple', { pct });
+  if (pct != null) return t('whyPlayed', { pct });
+  return t('whyEdhrec');
+}
+
+function suggestionTile(c, owned) {
+  const has = owned.has(c.name);
+  const pct = c.inclusion != null ? Math.round(c.inclusion * 100) : null;
+  const syn = c.synergy != null ? Math.round(c.synergy * 100) : null;
+  return `<div class="sugg ${has ? 'owned' : ''}" data-name="${esc(c.name)}">
+    <img class="sugg-img shimmer" data-img-name="${esc(c.name)}" data-size="small" alt="" loading="lazy">
+    <div class="sugg-body">
+      <b class="nm">${esc(c.name)}</b>
+      ${pct != null ? `<div class="meter" title="${esc(t('edhrecInclusion'))}"><span style="width:${Math.min(100, pct)}%"></span></div>` : ''}
+      <div class="sugg-meta">${pct != null ? `<span>${pct}% ${esc(t('ofDecks'))}</span>` : ''}${syn ? `<span class="syn ${syn > 0 ? 'pos' : 'neg'}">${syn > 0 ? '+' : ''}${syn}% ${esc(t('synergyShort'))}</span>` : ''}</div>
+      <p class="sugg-why">${esc(suggestionWhy(c))}</p>
+      <div class="sugg-roles" data-roles-for="${esc(c.name)}"></div>
+    </div>
+    <div class="sugg-actions">${has ? `<span class="badge ok">✓ ${esc(t('inDeck'))}</span>` : `<button class="btn small primary" data-act="add">＋ ${esc(t('add'))}</button>`}</div>
+  </div>`;
+}
+
+async function renderEdhrec() {
   const out = $('#edhrecOut');
   if (!state.edhrec) {
     out.innerHTML = '';
@@ -1524,17 +1701,17 @@ function renderEdhrec() {
     .map((l) => {
       const cards = l.cards.filter((c) => !hide || !owned.has(c.name));
       if (!cards.length) return '';
-      return `<h3>${esc(l.header)}</h3><div class="chips">${cards
-        .map(
-          (c) => `<span class="chip ${owned.has(c.name) ? 'owned' : ''}" data-name="${esc(c.name)}">
-            <span class="nm">${esc(c.name)}</span>
-            <span class="meta">${c.inclusion != null ? `${Math.round(c.inclusion * 100)}%` : ''}${c.synergy ? ` · ${c.synergy > 0 ? '+' : ''}${Math.round(c.synergy * 100)}%` : ''}</span>
-            ${owned.has(c.name) ? '' : '<button class="btn small" data-act="add">＋</button>'}
-          </span>`,
-        )
-        .join('')}</div>`;
+      return `<section class="sugg-list"><h3>${esc(l.header)} <small class="muted">${cards.length}</small></h3>
+        <div class="sugg-grid">${cards.map((c) => suggestionTile(c, owned)).join('')}</div></section>`;
     })
     .join('')}<p class="small muted">${esc(t('edhrecLegend'))}</p>`;
+  const [map] = await Promise.all([fillImages(out, 'small'), loadRolesModel().catch(() => null)]);
+  for (const el of $$('[data-roles-for]', out)) {
+    const c = map.get(el.dataset.rolesFor.split(' // ')[0].toLowerCase());
+    if (!c) continue;
+    const roles = rolesOf(c).filter((r) => !['massLand', 'landRemoval'].includes(r)).slice(0, 3);
+    el.innerHTML = roles.map((r) => `<span class="tag">${esc(t(`role_${r}`))}</span>`).join('');
+  }
 }
 
 function bindEdhrec() {
@@ -1565,15 +1742,15 @@ async function chipAction(ev) {
 async function loadCombos() {
   if (!allEntries().length) return toast(t('emptyDeck'));
   const out = $('#combosOut');
-  out.innerHTML = '<span class="spinner"></span>';
+  out.innerHTML = loaderHtml(t('loadingCombos'));
   try {
     state.combos = await backend.combos(
       state.deck.commanders.map((e) => e.card.name),
       state.deck.cards.map((e) => e.card.name),
+      deckIdentity(state.deck),
     );
   } catch (err) {
     if (err.code === 'needs-server') {
-      // En GitHub Pages: copiamos la lista y abrimos el buscador de combos de Commander Spellbook.
       out.innerHTML = `<div class="callout"><p>${esc(t('combosStatic'))}</p>
         <a class="btn primary" href="https://commanderspellbook.com/find-my-combos/" target="_blank" rel="noopener">Commander Spellbook ↗</a></div>`;
       navigator.clipboard?.writeText(exportDeckText(state.deck, 'plain')).then(() => toast(t('copied'), 'ok')).catch(() => {});
@@ -1584,12 +1761,32 @@ async function loadCombos() {
 }
 
 function comboHtml(combo, owned) {
+  const cards = combo.cards
+    .map((n) => {
+      const has = owned.has(n.split(' // ')[0].toLowerCase());
+      return `<div class="combo-card ${has ? '' : 'missing'}" data-name="${esc(n)}">
+        <img class="shimmer" data-img-name="${esc(n)}" data-size="small" alt="" loading="lazy">
+        <span class="nm">${esc(n)}</span>
+        ${has ? '' : `<button class="btn small primary" data-act="add">＋ ${esc(t('add'))}</button>`}
+      </div>`;
+    })
+    .join('<span class="combo-plus">+</span>');
+  const reqs = (combo.requires || [])
+    .map(
+      (r) => `<span class="combo-plus">+</span><a class="combo-card req" href="${esc(r.url || `https://scryfall.com/search?q=${encodeURIComponent(r.query || r.name)}`)}" target="_blank" rel="noopener" title="${esc(t('comboRequirement'))}">
+        <span class="req-box">？</span><span class="nm">${esc(r.name || t('comboExtraPiece'))}</span></a>`,
+    )
+    .join('');
+  const desc = [combo.prerequisites && combo.prerequisites !== '…' ? `<em>${esc(combo.prerequisites)}</em>` : '', esc(combo.description || ''), combo.manaNeeded ? `${esc(t('manaNeeded'))}: ${esc(combo.manaNeeded)}` : '']
+    .filter(Boolean)
+    .join('<br>');
   return `<div class="combo">
-    <div class="cards">${combo.cards
-      .map((n) => (owned.has(n) ? esc(n) : `<span class="chip" data-name="${esc(n)}"><span class="nm missing">${esc(n)}</span><button class="btn small" data-act="add">＋</button></span>`))
-      .join(' + ')}</div>
-    <div class="produces">${esc(combo.produces.join(' · '))}</div>
-    <details><summary>${esc(t('howItWorks'))}</summary>${combo.prerequisites ? `<em>${esc(combo.prerequisites)}</em>\n` : ''}${esc(combo.description)}${combo.manaNeeded ? `\n${esc(t('manaNeeded'))}: ${esc(combo.manaNeeded)}` : ''}\n<a href="${esc(combo.url)}" target="_blank" rel="noopener">Commander Spellbook ↗</a></details>
+    <div class="combo-cards">${cards}${reqs}</div>
+    <div class="produces">${combo.produces.map((p) => `<span class="tag">${esc(p)}</span>`).join(' ')}</div>
+    <div class="combo-foot small muted">${combo.count ? `${esc(t('comboDecks', { n: combo.count.toLocaleString() }))} · ` : ''}
+      ${combo.source === 'edhrec' ? `<a href="${esc(combo.url)}" target="_blank" rel="noopener">EDHREC ↗</a> · <a href="${esc(combo.spellbook)}" target="_blank" rel="noopener">Commander Spellbook ↗</a>` : `<a href="${esc(combo.url)}" target="_blank" rel="noopener">Commander Spellbook ↗</a>`}
+    </div>
+    ${desc ? `<details><summary>${esc(t('howItWorks'))}</summary><p class="small">${desc}</p></details>` : ''}
   </div>`;
 }
 
@@ -1599,10 +1796,17 @@ function renderCombos() {
     out.innerHTML = '';
     return;
   }
-  const owned = new Set(allEntries().map((e) => e.card.name));
-  const { included, almostIncluded } = state.combos;
-  out.innerHTML = `<h3>${esc(t('combosIncluded', { n: included.length }))}</h3>${included.map((c) => comboHtml(c, owned)).join('') || `<p class="muted">${esc(t('noCombos'))}</p>`}
+  const owned = new Set(allEntries().map((e) => e.card.name.split(' // ')[0].toLowerCase()));
+  const { included, almostIncluded, source } = state.combos;
+  out.innerHTML = `${source === 'edhrec' ? `<p class="small muted">${esc(t('combosFromEdhrec'))}</p>` : ''}
+    <h3>${esc(t('combosIncluded', { n: included.length }))}</h3>${included.map((c) => comboHtml(c, owned)).join('') || `<p class="muted">${esc(t('noCombos'))}</p>`}
     <h3>${esc(t('combosAlmost', { n: almostIncluded.length }))}</h3>${almostIncluded.map((c) => comboHtml(c, owned)).join('') || `<p class="muted">—</p>`}`;
+  fillImages(out, 'small');
+}
+
+/** Animación de carga reutilizable (cartas barajándose). */
+function loaderHtml(label = '') {
+  return `<div class="loader"><div class="loader-cards"><i></i><i></i><i></i></div>${label ? `<span>${esc(label)}</span>` : ''}</div>`;
 }
 
 // ---------------------------------------------------------------- importar / exportar
@@ -1841,26 +2045,15 @@ function renderPrintSelect() {
 function renderPdfSummary() {
   renderPrintSelect();
   const deck = state.deck;
-  const items = entriesToPrint(deck, settings.pdf, settings.pdf.includeTokens ? state.tokenEntries : []);
+  const items = entriesToPrint(deck, settings.pdf, settings.pdf.includeTokens ? deck.tokens || [] : []);
   const cards = items.reduce((n, i) => n + i.qty * (settings.pdf.dfcDuplex ? 1 : Math.max(1, printableFaces(officialPrint(i.entry, deck) || i.entry.card).length)), 0);
   const paper = PAPERS[settings.pdf.paper];
   const perPage = settings.pdf.paper === 'a3' ? 18 : 9;
   const pages = Math.ceil(cards / perPage) * (settings.pdf.backs || settings.pdf.dfcDuplex ? 2 : 1) + (settings.pdf.deckList ? 1 : 0);
-  const pending = allEntries().filter((e) => ['pending', 'missing'].includes(langStatus(e, deck))).length;
+  const pending = entriesWithTokens().filter((e) => ['pending', 'missing'].includes(langStatus(e, deck))).length;
   $('#pdfSummary').textContent = `${t('pdfSummary', { cards, pages, paper: paper.label })}${pending && deck.lang !== 'en' ? ` ${t('pdfPending', { n: pending })}` : ''}`;
 }
 
-async function loadTokenEntries() {
-  const ids = new Map();
-  for (const e of allEntries()) for (const tk of e.card.tokens || []) ids.set(tk.name, tk.id);
-  const known = new Set(state.tokenEntries.map((e) => e.card.id));
-  const missing = [...ids.values()].filter((id) => !known.has(id));
-  if (missing.length) {
-    const { found } = await sf.collection(missing.map((id) => ({ id })));
-    for (const c of found) state.tokenEntries.push({ uid: `tok-${c.id}`, qty: 1, card: c });
-  }
-  return state.tokenEntries.filter((e) => [...ids.values()].includes(e.card.id));
-}
 
 async function generatePdf() {
   const deck = state.deck;
@@ -1873,7 +2066,7 @@ async function generatePdf() {
   state.pdfAbort = new AbortController();
   $('#pdfResult').innerHTML = '';
   try {
-    const tokens = settings.pdf.includeTokens ? await loadTokenEntries() : [];
+    const tokens = settings.pdf.includeTokens ? (await syncTokens()).filter((e) => e.qty > 0) : [];
     // 1) Idioma: buscar oficiales y traducir lo que falte
     const toPrepare = [...allEntries(), ...tokens];
     setProgress(progress, 0, 1, t('phase_search'));
@@ -1957,6 +2150,7 @@ function bindMisc() {
 
 function init() {
   setUiLang(settings.uiLang);
+  startSplash();
   applyTheme();
   if (!state.decks.length) state.decks.push(store.newDeck(t('newDeckName'), settings.uiLang === 'en' ? 'en' : 'es'));
   bindTabs();
@@ -1968,6 +2162,11 @@ function init() {
   bindPdf();
   bindMisc();
   setupAiPanel();
+  initPreview({
+    container: $('#hoverPreview'),
+    resolve: (el) => (el.dataset.previewId ? previewCards.get(el.dataset.previewId) : cardByName(el.dataset.name || el.dataset.card)),
+    image: (c) => imageUrl(c, 'normal'),
+  });
   initFonts().catch(() => {});
   selectDeck(store.loadCurrentId());
   backend.detectMode().then((mode) => {
@@ -1976,6 +2175,37 @@ function init() {
   });
   handleShareHash();
   window.addEventListener('hashchange', handleShareHash);
+  hideSplash();
+}
+
+/** Pantalla de carga: consejos mientras se prepara todo; se va con un fundido. */
+function startSplash() {
+  const node = document.getElementById('splash');
+  if (!node) return;
+  node.querySelector('.splash-msg').textContent = t('splashLoading');
+  const tips = t('splashTips').split('|');
+  let i = Math.floor(Math.random() * tips.length);
+  const tip = node.querySelector('.splash-tip');
+  tip.textContent = tips[i];
+  node.dataset.timer = setInterval(() => {
+    i = (i + 1) % tips.length;
+    tip.textContent = tips[i];
+  }, 1800);
+}
+
+function hideSplash() {
+  const node = document.getElementById('splash');
+  if (!node) return;
+  const started = performance.now();
+  const ready = Promise.race([document.fonts?.ready || Promise.resolve(), new Promise((r) => setTimeout(r, 3500))]);
+  ready.then(() => {
+    const wait = Math.max(0, 900 - started);
+    setTimeout(() => {
+      clearInterval(Number(node.dataset.timer));
+      node.classList.add('done');
+      setTimeout(() => node.remove(), 600);
+    }, wait);
+  });
 }
 
 init();

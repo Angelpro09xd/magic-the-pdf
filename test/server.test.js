@@ -145,3 +145,38 @@ test('API: valida peticiones y el proxy de imágenes', async () => {
     server.close();
   }
 });
+
+test('correcciones v3: terminología de Magic tras la traducción automática', async () => {
+  const { applyFixes } = await import('../public/js/translator/machine.js');
+  const cases = [
+    ['Dibuja una carta.', 'Roba una carta.'],
+    ['La criatura objetivo inflige 3 de daño a cualquier objetivo.', 'La criatura objetivo hace 3 puntos de daño a cualquier objetivo.'],
+    ['Ganas 3 de vida.', 'Ganas 3 vidas.'],
+    ['Cada oponente pierde 1 de vida.', 'Cada oponente pierde 1 vida.'],
+    ['Pon un contador de +1/+1 sobre ella.', 'Pon un contador +1/+1 sobre ella.'],
+    ['Crea un token de criatura Soldado blanco 1/1.', 'Crea una ficha de criatura Soldado blanco 1/1.'],
+    ['Cuando esta criatura ingresa al campo de batalla, escudriña 2.', 'Cuando esta criatura entra al campo de batalla, adivina 2.'],
+    ['El jugador objetivo molino tres cartas.', 'El jugador objetivo muele tres cartas.'],
+    ['Busca en tu biblioteca una carta, luego mezcla.', 'Busca en tu biblioteca una carta, luego baraja.'],
+  ];
+  for (const [a, b] of cases) assert.equal(applyFixes(a, 'es'), b);
+});
+
+test('memoria v3: autorreferencias y cláusulas', async () => {
+  const { TranslationMemory, fillSelf, selfRefOf, clauses } = await import('../public/js/translator/memory.js');
+  const mem = new TranslationMemory('es');
+  // Carta antigua: nombre propio; Oracle actual: "this creature".
+  mem.addCard({ name: 'Elvish Visionary', printed_name: 'Visionario élfico', oracle_text: 'When this creature enters, draw a card.', printed_text: 'Cuando el Visionario élfico entre al campo de batalla, roba una carta.', type_line: 'Creature — Elf Shaman', printed_type_line: 'Criatura — Chamán elfo' });
+  mem.addCard({ name: 'Prodigal Pyromancer', printed_name: 'Piromántico pródigo', oracle_text: '{T}: This creature deals 1 damage to any target.', printed_text: '{T}: El Piromántico pródigo hace 1 punto de daño a cualquier objetivo.', type_line: 'Creature', printed_type_line: 'Criatura' });
+  mem.addCard({ name: 'Mind Rot', printed_name: 'Podredumbre mental', oracle_text: 'Target player discards two cards.', printed_text: 'El jugador objetivo descarta dos cartas.', type_line: 'Sorcery', printed_type_line: 'Conjuro' });
+  // Frase nueva combinando la condición aprendida y un efecto aprendido en otra carta.
+  const r = mem.translateLine('When this creature enters, target player discards two cards.', ['Brain Maggot'], '~');
+  assert.deepEqual(r.pending, []);
+  assert.equal(fillSelf(r.text, 'es', selfRefOf('When this creature enters'), 'Larva cerebral'), 'Cuando esta criatura entre al campo de batalla, el jugador objetivo descarta dos cartas.');
+  // Coste conocido + efecto desconocido: solo el efecto va a la traducción automática.
+  const c = mem.translateLine('{T}: Mill two cards.', [], '~');
+  assert.equal(c.text, '{T}: ⟪0⟫');
+  assert.deepEqual(c.pending, ['Mill two cards.']);
+  assert.equal(clauses('Choose one —', 'en'), null);
+  assert.equal(clauses('{2}, {T}: Draw a card.', 'en').head, '{2}, {T}');
+});

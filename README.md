@@ -49,6 +49,17 @@ Pestaña **🤖 IA** con un asistente propio (funciona también en GitHub Pages,
 - **IA en línea gratuita (opcional)**: [Pollinations](https://pollinations.ai), sin clave, solo para redactar explicaciones a partir de los datos que calcula la IA propia (con servidor y clave de Anthropic se usa Claude).
 - **En el editor**: mejorar la carta automáticamente (traducir, estilo «como la original» sobre la mejor impresión), revisar la traducción (símbolos, números, párrafos, palabras en inglés) y corregirla, elegir la mejor impresión, generar ambientación y pulir la redacción.
 
+### Novedades de la versión 3
+
+- **Logo, pantalla de carga y diseño nuevo**; cartas "fantasma" mientras se busca y animaciones de carga.
+- **Vista previa** de cualquier carta al pasar el cursor (resultados, sugerencias, combos, IA…) y autocompletado con miniaturas.
+- **Sugerencias con imagen y motivo** (porcentaje de mazos de tu comandante, sinergia y función de la carta).
+- **Combos también en GitHub Pages**: si Commander Spellbook no responde a otras webs, se usan sus combos publicados por EDHREC para tu comandante y tus colores.
+- **Fichas editables**: las fichas que generan tus cartas forman parte del mazo; se traducen, revisan, editan, cambian de arte y eliges cuántas imprimir.
+- **Traductor mejorado** (medido con `node scripts/eval-translator.js`): entiende «this creature» y aprende por cláusulas («coste: efecto», «cuando…, efecto»). En cartas oficiales en español que no ha visto, la parte traducida con plantillas oficiales pasó del 39,9 % al 54,1 % de las líneas (el texto que depende de la traducción automática bajó del 72,8 % al 48,5 %). Más correcciones de terminología y fichas con su nombre oficial («Criatura ficha — Espíritu»).
+- **Marcos antiguos (1993/1997)**: configuración por defecto medida en 40 cartas antiguas al azar: posiciones de nombre, tipo y caja de texto, borrado de la caja entera y de la franja del tipo.
+- El texto ya no pisa la caja de fuerza/resistencia.
+
 ### Herramientas
 - **Sugerencias de EDHREC** para tu comandante (% de inclusión y sinergia), añadiendo con un clic.
 - **Combos** de Commander Spellbook: los que ya tiene el mazo y los que están a una carta.

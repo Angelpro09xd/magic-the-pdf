@@ -209,20 +209,37 @@ function layout(ctx, tokens, maxWidth, size) {
  *         valign: 'middle'|'top', flavor, lineHeight }
  */
 export function drawRules(ctx, text, box, opts = {}) {
-  const { color = '#111', maxSize = 34, minSize = 10, center = false, flavor = '', align = 'left', valign = 'middle' } = opts;
+  const { color = '#111', maxSize = 34, minSize = 10, center = false, flavor = '', align = 'left', avoid = null } = opts;
+  let valign = opts.valign || 'middle';
   const tokens = tokenize(text);
   if (flavor) {
     // El texto de ambientación va en cursiva, en un párrafo aparte.
     if (tokens.length) tokens.push({ type: 'newline' });
     for (const tk of tokenize(flavor)) tokens.push(tk.type === 'newline' ? tk : { ...tk, italic: true });
   }
+  // ¿Alguna línea pisa la zona prohibida (caja de fuerza/resistencia o lealtad)?
+  const startY = (l, va) => box.y + (va === 'top' ? 0 : Math.max(0, (box.h - l.height) / 2));
+  const overlaps = (l, va) => {
+    if (!avoid) return false;
+    let y = startY(l, va);
+    for (const para of l.paragraphs) {
+      for (const ln of para) {
+        const off = align === 'center' ? (box.w - ln.width) / 2 : 0;
+        if (y + l.lineH * 0.95 > avoid.y && y < avoid.y + avoid.h && box.x + off + ln.width > avoid.x) return true;
+        y += l.lineH;
+      }
+      y += l.paraGap;
+    }
+    return false;
+  };
   let size = maxSize;
   let lay = layout(ctx, tokens, box.w, size);
-  while ((lay.height > box.h || lay.widest > box.w) && size > minSize) {
+  const bad = () => lay.height > box.h || lay.widest > box.w || (overlaps(lay, valign) && (overlaps(lay, 'top') || ((valign = 'top'), false)));
+  while (bad() && size > minSize) {
     size -= 0.5;
     lay = layout(ctx, tokens, box.w, size);
   }
-  let y = box.y + (valign === 'top' ? 0 : Math.max(0, (box.h - lay.height) / 2));
+  let y = startY(lay, valign);
   const shortText = lay.paragraphs.length === 1 && lay.paragraphs[0].length === 1 && center;
   ctx.fillStyle = color;
   ctx.textBaseline = 'alphabetic';
